@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>EDH Build Helper userscript test</title>
+<div id="commander"><span class="mydeck-chip">マイデッキ</span><button id="deckpage-import">Import</button></div>
+<div id="deck-modal" hidden><div class="deck-modal-body"><p class="deck-note">Deck</p></div></div>
+<pre id="result">Running…</pre>
+<script>
+  // Serve on a fresh loopback origin only. Simulate the site's autosave and storage listener.
+  const live = 'edh-deck-v2';
+  const original = {
+    commander: { name: 'Commander' }, cards: { Mountain: { n: 10 } },
+    sideboard: { MountainGoat: { n: 1 } }, meta: { title: 'A', is_private: true },
+    manualCombos: [{ id: 'test' }]
+  };
+  localStorage.setItem(live, JSON.stringify(original));
+  let rendered = original;
+  addEventListener('storage', event => {
+    if (event.key === live) rendered = JSON.parse(event.newValue);
+  });
+</script>
+<script src="/userscript.js"></script>
+<script type="module">
+  const $ = selector => document.querySelector(selector);
+  const click = selector => $(selector).click();
+  const check = (ok, message) => { if (!ok) throw new Error(message); };
+  const wait = async (ok, message) => {
+    const start = performance.now();
+    while (!ok()) {
+      check(performance.now() - start < 4000, message);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };
+  const title = name => wait(() => $('.emd-trigger .emd-cut')?.textContent === name, 'Expected ' + name);
+  const menu = async (target = '#commander') => {
+    click(target + ' .emd-trigger');
+    await wait(() => $('.emd-item'), 'No deck list');
+  };
+  const submit = async name => {
+    await wait(() => $('.emd-dialog[open] input'), 'No name field');
+    $('.emd-dialog input').value = name;
+    click('.emd-dialog [type=submit]');
+    await title(name);
+  };
+  const saved = () => JSON.parse(localStorage.getItem(live));
+  const run = async () => {
+    await title('A');
+    click('.emd-new');
+    await submit('B');
+    check(!rendered.commander && !Object.keys(rendered.cards).length, 'New deck is not empty');
+    const edited = { ...saved(), cards: { Island: { n: 7 } }, meta: { description: 'B only' } };
+    localStorage.setItem(live, JSON.stringify(edited));
+    await menu();
+    click('.emd-item[aria-current=false]');
+    await title('A');
+    check(JSON.stringify(rendered) === JSON.stringify(original), 'Incomplete restore');
+    await menu();
+    check($('.emd-item[aria-current=true]').textContent.includes('11枚'), 'Incorrect main deck count');
+    click('.emd-actions button:nth-child(2)');
+    await submit('Copy');
+    check(JSON.stringify(saved()) === JSON.stringify(original), 'Incomplete copy');
+    await menu();
+    click('.emd-actions .emd-danger');
+    check(document.activeElement.textContent === 'キャンセル', 'Delete focused by default');
+    // A second tab edited this deck while the confirmation was open.
+    const newer = JSON.stringify({ ...original, meta: { title: 'Changed elsewhere' } });
+    localStorage.setItem(live, newer);
+    click('.emd-dialog [type=submit]');
+    await wait(() => $('.emd-error')?.textContent || !$('.emd-dialog[open]'), 'Delete stalled');
+    check(localStorage.getItem(live) === newer && $('.emd-dialog[open]'), 'Deleted a changed deck');
+    click('.emd-dialog button[type=button]');
+    await menu();
+    click('.emd-actions .emd-danger');
+    click('.emd-dialog [type=submit]');
+    await title('A');
+    $('#deck-modal').hidden = false;
+    await wait(() => $('#deck-modal .emd-trigger'), 'No modal switcher');
+    await menu('#deck-modal');
+    check(document.querySelectorAll('.emd-item').length === 2, 'Unexpected deck count');
+    click('.emd-item[aria-current=false]');
+    await title('B');
+    check(JSON.stringify(rendered) === JSON.stringify(edited), 'Original edits lost');
+    check(document.activeElement === $('#deck-modal .emd-trigger'), 'Focus left the modal');
+    localStorage.removeItem(live);
+    click('#deck-modal .emd-trigger');
+    await wait(() => $('.emd-alert:not([hidden])') || $('.emd-item'), 'Missing autosave not handled');
+    check(!$('.emd-item') && localStorage.getItem(live) === null, 'Missing autosave treated as an empty deck');
+  };
+  let result = 'PASS';
+  try { await run(); }
+  catch (error) { result = String(error.stack || error); }
+  $('#result').textContent = result;
+  await fetch('/result', { method: 'POST', body: result });
+</script>
