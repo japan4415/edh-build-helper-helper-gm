@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: node --check src/edh-multi-deck.js
+      - run: node test/browser.mjs
       - run: bash test/publish.sh
 
   publish:
@@ -27,7 +28,8 @@ jobs:
       contents: write
     concurrency:
       group: publish-userscript
-      cancel-in-progress: false
+      # Keep the latest commit queued even if an older check finishes after it.
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

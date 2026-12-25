@@ -86,6 +86,9 @@
     const rows = await transaction('readonly', store => store.getAll());
     const id = activeId();
     const raw = localStorage.getItem(LIVE);
+    if (raw === null && localStorage.getItem(CURRENT) !== null) {
+      throw new Notice('編集中のデッキを読み取れないため、保存済みのデータを保護しています。ページを再読み込みしてください。');
+    }
     let current = rows.find(row => row.id === id);
     if (!current) {
       if (id !== FIRST) throw new Notice('選択中のデッキが見つかりません。ページを再読み込みしてください。');
@@ -120,9 +123,14 @@
     });
   }
 
-  async function change(action, expected, value) {
+  async function change(action, view, value) {
     const { rows, current, raw } = await library();
-    if (expected !== current.id) throw changed();
+    const expected = view.current.id;
+    if (expected !== current.id || nameOf(view.current) !== nameOf(current)) throw changed();
+    // 確認後の別タブの編集を、古い確認画面から削除しない。
+    if (action === 'delete' && raw !== view.raw) {
+      throw new Notice('確認中にデッキが変更されたため、削除を取りやめました。キャンセルして内容を確認してください。');
+    }
     const check = () => {
       if (expected !== activeId() || raw !== localStorage.getItem(LIVE)) throw changed();
     };
@@ -336,17 +344,17 @@
     popup.style.left = x + 'px';
     popup.style.top = Math.max(12, y) + 'px';
   }
-  async function perform(action, id, value) {
+  async function perform(action, view, value) {
     if (busy) return;
     busy = true;
     closeList();
     try {
-      const run = () => change(action, id, value);
+      const run = () => change(action, view, value);
       if (navigator.locks) await navigator.locks.request(DB, run);
       else await run();
       if (dialog.open) dialog.close();
       await refresh();
-      const bar = [...document.querySelectorAll('.emd-trigger')].find(el => el.getClientRects().length);
+      const bar = $('#deck-modal:not([hidden]) .emd-trigger') || $('#commander .emd-trigger');
       bar?.focus({ preventScroll: true });
     } catch (e) {
       if (dialog.open) $('.emd-error', dialog).textContent = message(e);
@@ -354,7 +362,9 @@
     } finally { busy = false; }
   }
 
-  function edit(action, { rows, current }) {
+  function edit(action, view) {
+    if (busy || dialog.open) return;
+    const { rows, current } = view;
     closeList(true);
     const remove = action === 'delete';
     const titles = { create: '新しいデッキ', rename: 'デッキ名を変更', copy: 'デッキを複製', delete: 'デッキを削除' };
@@ -398,7 +408,7 @@
       e.preventDefault();
       if (busy) return;
       submit.disabled = true;
-      await perform(action, current.id, remove ? next.id : field.value.trim());
+      await perform(action, view, remove ? next.id : field.value.trim());
       submit.disabled = false;
     });
     field?.addEventListener('input', () => { error.textContent = ''; });
@@ -420,7 +430,7 @@
       const options = make('div', 'emd-list');
       for (const row of lib.rows) {
         const selected = row.id === lib.current.id;
-        const item = button('', 'emd-item', () => selected ? closeList(true) : perform('switch', lib.current.id, row.id));
+        const item = button('', 'emd-item', () => selected ? closeList(true) : perform('switch', lib, row.id));
         item.setAttribute('aria-current', String(selected));
         const name = nameOf(row), leader = row.leader;
         const title = make('span', 'emd-cut', name);

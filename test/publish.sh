@@ -30,6 +30,10 @@ check_release() {
   git --git-dir="$tmp/remote.git" show dist:edh-multi-deck.user.js > "$tmp/script.js"
   git --git-dir="$tmp/remote.git" show dist:edh-multi-deck.meta.js > "$tmp/meta.js"
   node --check "$tmp/script.js"
+  [[ $(head -1 "$tmp/meta.js") == '// ==UserScript==' ]]
+  [[ $(grep -c '^// @version ' "$tmp/meta.js") == 1 ]]
+  grep -Fxq '// @name         EDH Build Helper - マイデッキ切り替え' "$tmp/meta.js"
+  grep -Fxq '// @namespace    https://umetyaduke-edh-build-helper.hf.space/userscripts/multi-deck' "$tmp/meta.js"
   grep -Fxq "// @version      $expected" "$tmp/meta.js"
   grep -Fxq '// @downloadURL  https://raw.githubusercontent.com/japan4415/edh-build-helper-helper-gm/dist/edh-multi-deck.user.js' "$tmp/meta.js"
   grep -Fxq '// @updateURL    https://raw.githubusercontent.com/japan4415/edh-build-helper-helper-gm/dist/edh-multi-deck.meta.js' "$tmp/meta.js"
@@ -52,5 +56,16 @@ grep -Fxq '// second build' "$tmp/script.js"
 publish retry "$second"
 publish stale "$first"
 check_release 1.0.2
+
+# Invalid source must never displace the working version on dist.
+echo 'const invalid = ;' >> src/edh-multi-deck.js
+git commit -qam 'Broken version'
+git push -q origin main
+if publish invalid "$(git rev-parse HEAD)" > "$tmp/invalid.log" 2>&1; then
+  echo 'Published invalid source' >&2
+  exit 1
+fi
+grep -q 'SyntaxError' "$tmp/invalid.log"
+check_release 1.0.2
 [[ $(git --git-dir="$tmp/remote.git" rev-list --count dist) == 2 ]]
-echo 'Initial publish, update, retry and stale run passed.'
+echo 'Initial publish, update, retry, stale run and invalid source checks passed.'
